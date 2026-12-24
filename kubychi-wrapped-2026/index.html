@@ -36,6 +36,7 @@ h1, h2, p, figure, dl, dd { margin: 0; }
 }
 #surface, .slide { position: absolute; inset: 0; }
 .slide { background: var(--bg, #201933); color: var(--fg, #fff8f1); overflow: hidden; isolation: isolate; }
+.leaving-slide { pointer-events: none; user-select: none; }
 .slide::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--texture, none); }
 .slide :is(h1,strong,.art-number) { text-wrap: balance; }
 .setup {
@@ -361,7 +362,7 @@ h1, h2, p, figure, dl, dd { margin: 0; }
 .chart-bars { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:10px; align-items:end; }
 .column { min-width:0; display:grid; justify-items:stretch; align-content:end; gap:12px; }
 .bar-axis { position:relative; height:196px; display:flex; align-items:end; border-bottom:2px solid #fff9ef7a; }
-.bar { position:relative; height:var(--amount); width:100%; min-height:2px; background:color-mix(in srgb,var(--accent) 46%,var(--bg)); }
+.bar { position:relative; height:var(--amount); width:100%; min-height:2px; transform-origin:center bottom; background:color-mix(in srgb,var(--accent) 46%,var(--bg)); }
 .bar.zero { min-height:0; }
 .peak .bar { background:var(--accent); }
 .bar-number { position:absolute; bottom:100%; margin-bottom:5px; left:50%; transform:translateX(-50%); font-size:22px; white-space:nowrap; color:var(--accent); font-weight:770; }
@@ -792,10 +793,73 @@ function refreshSelection() {
   clearAll.disabled = len === 0;
   persist();
 }
+function animateParts(slide, direction) {
+  const ease="cubic-bezier(.2,.8,.25,1)";
+  const still={opacity:1,translate:"0 0",scale:1};
+  const lift=[{opacity:0,translate:"0 38px"},still];
+  const pop=[
+    {opacity:0,translate:"0 60px",scale:.88},
+    {opacity:1,translate:"0 -7px",scale:1.021,offset:.77},
+    still,
+  ];
+  function play(selector,frames,delay,duration,stagger=0) {
+    slide.querySelectorAll(selector).forEach((el,i)=>{
+      el.animate(frames,{duration,delay:delay+i*stagger,easing:ease,fill:"backwards"});
+    });
+  }
+  if(slide.matches(".story")) {
+    play(".identity",lift,15,350);
+    play(".story-title",lift,95,480);
+    const track=slide.matches(".racing,.cycling,.speedlimit");
+    const art=track?[{opacity:0,translate:`${125*direction}px 20px`,scale:.94},still]:pop;
+    play(".art",art,170,585);
+    play(".art img,.art video",[{scale:1.14},{scale:1}],220,660,55);
+    play(".chat-lines span,.answers > div,.world-dates > div,.route > div",lift,330,410,62);
+    play(".lead,.story-detail,.score",lift,220,395,102);
+  } else if(slide.matches(".stats")) {
+    play(".stat-copy h1",lift,50,370);
+    play(".tally,.stat-portrait",pop,125,575,85);
+    play(".bar:not(.zero)",[{scale:"1 .05",opacity:.4},{scale:"1 1",opacity:1}],235,410,23);
+    play(".bar-number",lift,675,240);
+    play(".peak-line,.stat-detail,.score,.stat-takeaway",lift,260,400,73);
+  } else if(slide.matches(".final")) {
+    play(".final-title",lift,60,430);
+    play(".final-totals .art-number",pop,140,525,75);
+    play(".final-panel",pop,215,565,92);
+    play(".final-scores,.final-close",lift,555,410,102);
+  } else if(slide.matches(".narrative")) {
+    play(".narrative-heading",lift,65,420);
+    play(".narrative-period,.narrative-takeaway",lift,190,405,102);
+  } else {
+    play(".setup-header,.selector-grid,.setup-footer,.setup-hints",lift,65,415,78);
+  }
+}
+function replaceSlide(next, direction) {
+  const previous = surface.lastElementChild;
+  surface.querySelectorAll("video").forEach(video=>video.pause());
+  surface.replaceChildren(next);
+  if (!previous || !next.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+  previous.setAttribute("inert","");
+  previous.setAttribute("aria-hidden","true");
+  previous.classList.add("leaving-slide");
+  previous.getAnimations({subtree:true}).forEach(animation=>animation.cancel());
+  surface.prepend(previous);
+
+  const timing={duration:350,easing:"cubic-bezier(.22,.61,.36,1)"};
+  previous.animate([
+    {transform:"translateX(0)",opacity:1},
+    {transform:`translateX(${-24*direction}px)`,opacity:.7},
+  ],{...timing,fill:"forwards"}).addEventListener("finish",()=>previous.remove(),{once:true});
+  next.animate([
+    {transform:`translateX(${56*direction}px)`,opacity:0},
+    {transform:"translateX(0)",opacity:1},
+  ],timing);
+  animateParts(next,direction);
+}
 function setupPage(focus = false) {
   current=-1;
   controls.hidden=true;
-  surface.querySelectorAll("video").forEach(video=>video.pause());
   const setup=node("article","slide setup");
   const heading=append(node("header","setup-header"),
     append(node("div"),node("p","setup-edition","Кубычи 2026"),
@@ -825,7 +889,7 @@ function setupPage(focus = false) {
   const setupFooter=append(node("footer","setup-footer"),
     append(node("div","setup-actions"),countLabel,selectAll,clearAll),startButton);
   append(setup,heading,cards,setupFooter,node("p","setup-hints","Навигация в показе: ← →   ·   полноэкранный режим: F   ·   выбор участников: M"));
-  surface.replaceChildren(setup);
+  replaceSlide(setup,-1);
   live.textContent="Выбор участников";
   refreshSelection();
   if(focus) selectorButtons[0].focus();
@@ -858,13 +922,13 @@ function controlsFor(record) {
   controls.replaceChildren(back,line,count,prev,next,fullscreen);
 }
 function show(index) {
-  if(index<0||index>=route.length) return;
-  surface.querySelectorAll("video").forEach(video=>video.pause());
+  if(index<0||index>=route.length||index===current) return;
+  const direction=index<current?-1:1;
   current=index;
   const record=route[index];
   const renderers={group:summarySlide,narrative:narrativeSlide,stats:statsSlide,story:storySlide};
   const slide=renderers[record.mode](record);
-  surface.replaceChildren(slide);
+  replaceSlide(slide,direction);
   controlsFor(record);
   live.textContent=`Слайд ${current+1} из ${route.length}. ${record.name}. ${record.title}`;
 }
